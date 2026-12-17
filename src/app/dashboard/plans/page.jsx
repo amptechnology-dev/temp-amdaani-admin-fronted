@@ -62,45 +62,51 @@ const defaultEnabledFeatures = {
   purchaseManagement: false,
 };
 
+// protibar notun object dey, jate purono state share na hoy
+const getEmptyForm = () => ({
+  name: "",
+  description: "",
+  price: "",
+  currency: "INR",
+  durationDays: 30,
+  invoices: "",
+  unlimitedInvoices: false,
+  enabledFeatures: { ...defaultEnabledFeatures },
+  features: [{ name: "", available: true, note: "" }],
+  isActive: true,
+  planType: "regular",
+  aiCredit: "",
+  aiFreeLimit: "",
+  aiFreeDays: "",
+});
+
 const Plans = () => {
   const [open, setOpen] = useState(false);
   const [plans, setPlans] = useState([]);
   const [loading, setLoading] = useState(false);
   const [editMode, setEditMode] = useState(false);
   const [editingPlan, setEditingPlan] = useState(null);
+  const [form, setForm] = useState(getEmptyForm);
 
   const router = useRouter();
 
+  const handleUnauthorized = () => {
+    Cookies.remove("token");
+    toast.error("Session expired. Please log in again.");
+    router.push("/login");
+  };
+
   useEffect(() => {
     const fetchPlans = async () => {
-      const res = await apiCall({
-        endpoint: URL.plans,
-        method: "GET",
-      });
+      const res = await apiCall({ endpoint: URL.plans, method: "GET" });
       if (res.success) {
         setPlans(res.data);
-        console.log(res.data);
       } else if (res == "Unauthorized") {
-        Cookies.remove("token");
-        toast.success("Session expired. Please log in again.");
-        router.push("/login");
+        handleUnauthorized();
       }
     };
     fetchPlans();
   }, []);
-
-  const [form, setForm] = useState({
-    name: "",
-    description: "",
-    price: "",
-    currency: "INR",
-    durationDays: 30,
-    invoices: "",
-    unlimitedInvoices: false,
-    enabledFeatures: { ...defaultEnabledFeatures },
-    features: [{ name: "", available: true, note: "" }],
-    isActive: true,
-  });
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -108,9 +114,12 @@ const Plans = () => {
   };
 
   const handleFeatureChange = (index, field, value) => {
-    const updatedFeatures = [...form.features];
-    updatedFeatures[index][field] = value;
-    setForm({ ...form, features: updatedFeatures });
+    setForm({
+      ...form,
+      features: form.features.map((f, i) =>
+        i === index ? { ...f, [field]: value } : f,
+      ),
+    });
   };
 
   const addFeature = () => {
@@ -130,8 +139,8 @@ const Plans = () => {
       price: plan.price?.toString() || "",
       currency: plan.currency || "INR",
       durationDays: plan.durationDays || 30,
-      invoices: plan.usageLimits.invoices,
-      unlimitedInvoices: plan.usageLimits.unlimited,
+      invoices: plan.usageLimits?.invoices ?? "",
+      unlimitedInvoices: !!plan.usageLimits?.unlimited,
       enabledFeatures: {
         ...defaultEnabledFeatures,
         ...(plan.enabledFeatures || {}),
@@ -145,35 +154,28 @@ const Plans = () => {
             }))
           : [{ name: "", available: true, note: "" }],
       isActive: plan.isActive !== false,
+      planType: plan.planType || "regular",
+      aiCredit: plan.ai?.credit ?? "",
+      aiFreeLimit: plan.ai?.freeRequestLimit ?? "",
+      aiFreeDays: plan.ai?.freeDays ?? "",
     });
 
     setOpen(true);
   };
 
   const resetForm = () => {
-    setForm({
-      name: "",
-      description: "",
-      price: "",
-      currency: "INR",
-      durationDays: 30,
-      invoices: "",
-      unlimitedInvoices: false,
-      enabledFeatures: { ...defaultEnabledFeatures },
-      features: [{ name: "", available: true, note: "" }],
-      isActive: true,
-    });
+    setForm(getEmptyForm());
     setEditMode(false);
     setEditingPlan(null);
   };
 
   const handleSubmit = async () => {
-    if (!form.name || !form.price) {
+    if (!form.name || form.price === "") {
       toast.error("Please fill in all required fields (Name, Price)");
       return;
     }
 
-    if (!form.unlimitedInvoices && !form.invoices) {
+    if (!form.unlimitedInvoices && form.invoices === "") {
       toast.error("Please fill in Invoices/month or enable Unlimited Invoices");
       return;
     }
@@ -200,33 +202,34 @@ const Plans = () => {
             note: f.note,
           })),
         isActive: form.isActive,
+        planType: form.planType,
+        ai: {
+          credit: Number(form.aiCredit) || 0,
+          freeRequestLimit: parseInt(form.aiFreeLimit) || 0,
+          freeDays: parseInt(form.aiFreeDays) || 0,
+        },
       };
-      console.log("Request Body:", requestBody);
 
       const endpoint = editMode
         ? `${URL.plans}/id/${editingPlan._id}`
         : URL.plans;
       const method = editMode ? "PUT" : "POST";
 
-      const res = await apiCall({
-        endpoint,
-        method,
-        body: requestBody,
-      });
-
-      console.log("API Response:", res);
+      const res = await apiCall({ endpoint, method, body: requestBody });
 
       if (res.success) {
-        const successMessage = editMode
-          ? res.message || "Plan updated successfully!"
-          : res.message || "Plan created successfully!";
-        toast.success(successMessage);
+        toast.success(
+          res.message ||
+            (editMode
+              ? "Plan updated successfully!"
+              : "Plan created successfully!"),
+        );
 
         if (editMode) {
           setPlans(
             plans.map((plan) =>
-              plan._id === editingPlan._id ? res.data : plan
-            )
+              plan._id === editingPlan._id ? res.data : plan,
+            ),
           );
         } else {
           setPlans([...plans, res.data]);
@@ -235,9 +238,7 @@ const Plans = () => {
         resetForm();
         setOpen(false);
       } else if (res == "Unauthorized") {
-        Cookies.remove("token");
-        toast.success("Session expired. Please log in again.");
-        router.push("/login");
+        handleUnauthorized();
       } else {
         let errorMessage;
         if (res.status === 401) {
@@ -247,9 +248,9 @@ const Plans = () => {
           errorMessage =
             "Forbidden: You don't have permission to perform this action";
         } else {
-          errorMessage = editMode
-            ? res.message || "Failed to update plan"
-            : res.message || "Failed to create plan";
+          errorMessage =
+            res.message ||
+            (editMode ? "Failed to update plan" : "Failed to create plan");
         }
         toast.error(errorMessage);
 
@@ -264,12 +265,14 @@ const Plans = () => {
     } catch (error) {
       console.error(`Error ${editMode ? "updating" : "creating"} plan:`, error);
       toast.error(
-        `An error occurred while ${editMode ? "updating" : "creating"} the plan`
+        `An error occurred while ${editMode ? "updating" : "creating"} the plan`,
       );
     } finally {
       setLoading(false);
     }
   };
+
+  const isFreePlan = form.price !== "" && Number(form.price) === 0;
 
   return (
     <div className="p-6">
@@ -309,6 +312,13 @@ const Plans = () => {
                 <p className="text-sm text-muted-foreground">
                   {plan.description}
                 </p>
+
+                {plan.planType === "topup" && (
+                  <span className="inline-block mt-2 text-[11px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                    Top-up / Recharge
+                  </span>
+                )}
+
                 <p className="text-sm mt-2">
                   Invoices:{" "}
                   {plan.usageLimits?.unlimited === true
@@ -316,10 +326,20 @@ const Plans = () => {
                     : `${plan.usageLimits?.invoices}/month`}
                 </p>
 
+                {plan.ai?.credit > 0 && (
+                  <p className="text-sm">AI Credit: ₹{plan.ai.credit}</p>
+                )}
+                {plan.price === 0 && plan.ai?.freeRequestLimit > 0 && (
+                  <p className="text-sm">
+                    Free AI: {plan.ai.freeRequestLimit} requests /{" "}
+                    {plan.ai.freeDays} din
+                  </p>
+                )}
+
                 {/* Plan access summary */}
                 <div className="flex flex-wrap gap-1.5 mt-2">
                   {FEATURE_OPTIONS.filter(
-                    (opt) => plan.enabledFeatures?.[opt.key]
+                    (opt) => plan.enabledFeatures?.[opt.key],
                   ).map((opt) => (
                     <span
                       key={opt.key}
@@ -354,7 +374,7 @@ const Plans = () => {
         </div>
       </ScrollArea>
 
-      {/* Add Plan Dialog */}
+      {/* Add / Edit Plan Dialog */}
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-lg w-full max-h-[90vh] overflow-y-auto">
           <DialogHeader>
@@ -452,23 +472,92 @@ const Plans = () => {
                 </Label>
                 <IconSwitch
                   checked={form.unlimitedInvoices}
-                  onCheckedChange={(val) => {
+                  onCheckedChange={(val) =>
                     setForm({
                       ...form,
                       unlimitedInvoices: val,
                       invoices: val ? "0" : "",
-                    });
-                  }}
+                    })
+                  }
                 />
               </div>
+            </div>
+
+            {/* AI Billing */}
+            <div className="border-t pt-4 space-y-3">
+              <Label className="block">AI Voice / Image Billing</Label>
+
+              <div className="flex flex-col md:flex-row md:items-center gap-2">
+                <Label htmlFor="planType" className="md:w-40">
+                  Plan Type
+                </Label>
+                <select
+                  id="planType"
+                  name="planType"
+                  value={form.planType}
+                  onChange={handleChange}
+                  className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                >
+                  <option value="regular">Regular Plan</option>
+                  <option value="topup">Top-up / Recharge</option>
+                </select>
+              </div>
+
+              <div className="flex flex-col md:flex-row md:items-center gap-2">
+                <Label htmlFor="aiCredit" className="md:w-40">
+                  AI Credit (₹)
+                </Label>
+                <Input
+                  id="aiCredit"
+                  type="number"
+                  min="0"
+                  name="aiCredit"
+                  value={form.aiCredit}
+                  onChange={handleChange}
+                  placeholder="100"
+                />
+              </div>
+
+              {isFreePlan && (
+                <>
+                  <div className="flex flex-col md:flex-row md:items-center gap-2">
+                    <Label htmlFor="aiFreeLimit" className="md:w-40">
+                      Free AI requests
+                    </Label>
+                    <Input
+                      id="aiFreeLimit"
+                      type="number"
+                      min="0"
+                      name="aiFreeLimit"
+                      value={form.aiFreeLimit}
+                      onChange={handleChange}
+                      placeholder="20"
+                    />
+                  </div>
+                  <div className="flex flex-col md:flex-row md:items-center gap-2">
+                    <Label htmlFor="aiFreeDays" className="md:w-40">
+                      Free AI days
+                    </Label>
+                    <Input
+                      id="aiFreeDays"
+                      type="number"
+                      min="0"
+                      name="aiFreeDays"
+                      value={form.aiFreeDays}
+                      onChange={handleChange}
+                      placeholder="7"
+                    />
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Duto-i dite hobe. 0 thakle free AI bondho.
+                  </p>
+                </>
+              )}
             </div>
 
             {/* Plan Access (feature gating) */}
             <div className="border-t pt-4">
               <Label className="mb-3 block">Plan Access</Label>
-              <p className="text-xs text-muted-foreground mb-3">
-                Free plan-e shob off rakho. Shudhu invoice korte parbe.
-              </p>
               <div className="space-y-2">
                 {FEATURE_OPTIONS.map((opt) => (
                   <div
@@ -571,8 +660,8 @@ const Plans = () => {
                   ? "Updating..."
                   : "Creating..."
                 : editMode
-                ? "Update Plan"
-                : "Save Plan"}
+                  ? "Update Plan"
+                  : "Save Plan"}
             </Button>
           </DialogFooter>
         </DialogContent>
