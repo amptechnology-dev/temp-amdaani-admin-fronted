@@ -25,5 +25,6 @@ const URL = {
   testimonial: `${baseUrl}/testimonial`,
   notificationSettings: `${baseUrl}/notification-settings`,
   referralSettings: `${baseUrl}/referral-settings`,
+  aiUsage: `${baseUrl}/store/ai-usage`,
 };
 export default URL;

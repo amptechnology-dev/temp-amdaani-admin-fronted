@@ -75,6 +75,10 @@ const data = {
           url: "/dashboard/plans",
         },
         {
+          title: "AI Usage",
+          url: "/dashboard/ai-usage",
+        },
+        {
           title: "Ads",
           url: "/dashboard/ads",
         },
@@ -121,7 +125,7 @@ const data = {
         {
           title: "ChatBot",
           url: "/dashboard/chatbot",
-        }
+        },
         // {
         //   title: "Settings",
         //   url: "#",
