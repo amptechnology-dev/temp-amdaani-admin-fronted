@@ -45,7 +45,7 @@ const IconSwitch = ({ checked, onCheckedChange, disabled = false }) => {
   );
 };
 
-// Plan-er feature gating options
+// Plan feature gating options
 const FEATURE_OPTIONS = [
   { key: "manageStaff", label: "Manage Staff" },
   { key: "stockManagement", label: "Stock Management" },
@@ -62,7 +62,44 @@ const defaultEnabledFeatures = {
   purchaseManagement: false,
 };
 
-// protibar notun object dey, jate purono state share na hoy
+const AUDIO_UNIT_LABEL = {
+  request: "per audio",
+  second: "per second",
+  minute: "per minute",
+};
+
+// "100, 200, 300" -> [100, 200, 300]
+const parsePresets = (text) =>
+  [
+    ...new Set(
+      String(text || "")
+        .split(",")
+        .map((x) => parseInt(x.trim()))
+        .filter((n) => n > 0),
+    ),
+  ].sort((a, b) => a - b);
+
+// What an amount buys at a given rate card: { audio, images }
+const calcPreview = (amt, rates) => {
+  const audioRate = Number(rates?.audioRate);
+  const imageRate = Number(rates?.imageRate);
+
+  const images = imageRate > 0 ? Math.floor(amt / imageRate) : 0;
+
+  let audio = "-";
+  if (audioRate > 0) {
+    if (rates.audioUnit === "request") {
+      audio = `${Math.floor(amt / audioRate)} audio`;
+    } else {
+      const perMinute =
+        rates.audioUnit === "second" ? audioRate * 60 : audioRate;
+      audio = `${(amt / perMinute).toFixed(1)} min audio`;
+    }
+  }
+  return { images, audio };
+};
+
+// Returns a fresh object every time so old state is never shared
 const getEmptyForm = () => ({
   name: "",
   description: "",
@@ -75,9 +112,17 @@ const getEmptyForm = () => ({
   features: [{ name: "", available: true, note: "" }],
   isActive: true,
   planType: "regular",
+  // Regular plan: included credit + free trial
   aiCredit: "",
   aiFreeLimit: "",
   aiFreeDays: "",
+  // AI plan: rate card
+  audioUnit: "minute",
+  audioRate: "",
+  imageRate: "",
+  aiPresets: "",
+  aiMin: "",
+  aiMax: "",
 });
 
 const Plans = () => {
@@ -89,6 +134,13 @@ const Plans = () => {
   const [form, setForm] = useState(getEmptyForm);
 
   const router = useRouter();
+
+  const isAi = form.planType === "ai";
+
+  // The rate card used by every wallet (the active AI Credit Plan)
+  const activeAiPlan = plans.find(
+    (p) => p.planType === "ai" && p.isActive !== false,
+  );
 
   const handleUnauthorized = () => {
     Cookies.remove("token");
@@ -158,6 +210,12 @@ const Plans = () => {
       aiCredit: plan.ai?.credit ?? "",
       aiFreeLimit: plan.ai?.freeRequestLimit ?? "",
       aiFreeDays: plan.ai?.freeDays ?? "",
+      audioUnit: plan.ai?.audioUnit || "minute",
+      audioRate: plan.ai?.audioRate ?? "",
+      imageRate: plan.ai?.imageRate ?? "",
+      aiPresets: (plan.ai?.presetAmounts || []).join(", "),
+      aiMin: plan.ai?.minAmount || "",
+      aiMax: plan.ai?.maxAmount || "",
     });
 
     setOpen(true);
@@ -170,20 +228,67 @@ const Plans = () => {
   };
 
   const handleSubmit = async () => {
-    if (!form.name || form.price === "") {
-      toast.error("Please fill in all required fields (Name, Price)");
+    if (!form.name) {
+      toast.error("Please enter the plan name");
       return;
     }
 
-    if (!form.unlimitedInvoices && form.invoices === "") {
-      toast.error("Please fill in Invoices/month or enable Unlimited Invoices");
-      return;
-    }
+    let requestBody;
 
-    setLoading(true);
+    if (isAi) {
+      const audioRate = Number(form.audioRate);
+      const imageRate = Number(form.imageRate);
+      const presets = parsePresets(form.aiPresets);
+      const min = Number(form.aiMin) || 0;
+      const max = Number(form.aiMax) || 0;
 
-    try {
-      const requestBody = {
+      if (!(audioRate > 0) || !(imageRate > 0)) {
+        toast.error("Audio rate and image rate are required");
+        return;
+      }
+      if (!presets.length && !(min > 0 && max >= min)) {
+        toast.error("Add static amounts or a custom min/max");
+        return;
+      }
+      if ((min > 0 || max > 0) && !(min > 0 && max >= min)) {
+        toast.error("Custom max must be greater than or equal to custom min");
+        return;
+      }
+
+      requestBody = {
+        name: form.name,
+        description: form.description,
+        planType: "ai",
+        price: 0,
+        currency: form.currency,
+        durationDays: 30, // not used for AI plans, kept positive for validation
+        usageLimits: { invoices: 0, unlimited: false },
+        enabledFeatures: { ...defaultEnabledFeatures },
+        features: [],
+        isActive: form.isActive,
+        ai: {
+          credit: 0,
+          freeRequestLimit: 0,
+          freeDays: 0,
+          audioUnit: form.audioUnit,
+          audioRate,
+          imageRate,
+          presetAmounts: presets,
+          minAmount: min,
+          maxAmount: max,
+        },
+      };
+    } else {
+      if (form.price === "") {
+        toast.error("Please fill in all required fields (Name, Price)");
+        return;
+      }
+      if (!form.unlimitedInvoices && form.invoices === "") {
+        toast.error("Please fill in Invoices/month or enable Unlimited Invoices");
+        return;
+      }
+
+      requestBody = {
         name: form.name,
         description: form.description,
         price: parseInt(form.price),
@@ -209,7 +314,11 @@ const Plans = () => {
           freeDays: parseInt(form.aiFreeDays) || 0,
         },
       };
+    }
 
+    setLoading(true);
+
+    try {
       const endpoint = editMode
         ? `${URL.plans}/id/${editingPlan._id}`
         : URL.plans;
@@ -273,6 +382,8 @@ const Plans = () => {
   };
 
   const isFreePlan = form.price !== "" && Number(form.price) === 0;
+  const presetList = parsePresets(form.aiPresets);
+  const includedCredit = Number(form.aiCredit) || 0;
 
   return (
     <div className="p-6">
@@ -305,66 +416,98 @@ const Plans = () => {
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                <p className="text-lg font-semibold">
-                  {plan.currency || "INR"} {plan.price} / {plan.durationDays}{" "}
-                  days
-                </p>
-                <p className="text-sm text-muted-foreground">
-                  {plan.description}
-                </p>
-
-                {plan.planType === "topup" && (
-                  <span className="inline-block mt-2 text-[11px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
-                    Top-up / Recharge
-                  </span>
-                )}
-
-                <p className="text-sm mt-2">
-                  Invoices:{" "}
-                  {plan.usageLimits?.unlimited === true
-                    ? "Unlimited"
-                    : `${plan.usageLimits?.invoices}/month`}
-                </p>
-
-                {plan.ai?.credit > 0 && (
-                  <p className="text-sm">AI Credit: ₹{plan.ai.credit}</p>
-                )}
-                {plan.price === 0 && plan.ai?.freeRequestLimit > 0 && (
-                  <p className="text-sm">
-                    Free AI: {plan.ai.freeRequestLimit} requests /{" "}
-                    {plan.ai.freeDays} din
-                  </p>
-                )}
-
-                {/* Plan access summary */}
-                <div className="flex flex-wrap gap-1.5 mt-2">
-                  {FEATURE_OPTIONS.filter(
-                    (opt) => plan.enabledFeatures?.[opt.key],
-                  ).map((opt) => (
-                    <span
-                      key={opt.key}
-                      className="text-[11px] px-2 py-0.5 rounded-full bg-green-50 text-green-700 border border-green-200"
-                    >
-                      {opt.label}
+                {plan.planType === "ai" ? (
+                  <>
+                    <span className="inline-block text-[11px] px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200">
+                      AI Credit Plan
                     </span>
-                  ))}
-                </div>
+                    <p className="text-sm text-muted-foreground mt-2">
+                      {plan.description}
+                    </p>
+                    <p className="text-sm mt-2">
+                      Audio: ₹{plan.ai?.audioRate}{" "}
+                      {AUDIO_UNIT_LABEL[plan.ai?.audioUnit] || ""}
+                    </p>
+                    <p className="text-sm">
+                      Image: ₹{plan.ai?.imageRate} per image
+                    </p>
+                    {plan.ai?.presetAmounts?.length > 0 && (
+                      <p className="text-sm mt-2">
+                        Packs:{" "}
+                        {plan.ai.presetAmounts.map((a) => `₹${a}`).join(", ")}
+                      </p>
+                    )}
+                    {plan.ai?.minAmount > 0 && (
+                      <p className="text-sm">
+                        Custom: ₹{plan.ai.minAmount} - ₹{plan.ai.maxAmount}
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <p className="text-lg font-semibold">
+                      {plan.currency || "INR"} {plan.price} /{" "}
+                      {plan.durationDays} days
+                    </p>
+                    <p className="text-sm text-muted-foreground">
+                      {plan.description}
+                    </p>
 
-                <ul className="text-sm list-disc pl-5 mt-2">
-                  {plan.features?.map((f, i) => (
-                    <li
-                      key={f._id || i}
-                      className={f.available ? "" : "line-through"}
-                    >
-                      {f.name}
-                      {f.note && (
-                        <span className="text-muted-foreground">
-                          ({f.note})
+                    {plan.planType === "topup" && (
+                      <span className="inline-block mt-2 text-[11px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                        Top-up (extra invoices)
+                      </span>
+                    )}
+
+                    <p className="text-sm mt-2">
+                      Invoices:{" "}
+                      {plan.usageLimits?.unlimited === true
+                        ? "Unlimited"
+                        : `${plan.usageLimits?.invoices}/month`}
+                    </p>
+
+                    {plan.ai?.credit > 0 && (
+                      <p className="text-sm">
+                        Included AI Credit: ₹{plan.ai.credit}
+                      </p>
+                    )}
+                    {plan.price === 0 && plan.ai?.freeRequestLimit > 0 && (
+                      <p className="text-sm">
+                        Free AI: {plan.ai.freeRequestLimit} requests /{" "}
+                        {plan.ai.freeDays} days
+                      </p>
+                    )}
+
+                    <div className="flex flex-wrap gap-1.5 mt-2">
+                      {FEATURE_OPTIONS.filter(
+                        (opt) => plan.enabledFeatures?.[opt.key],
+                      ).map((opt) => (
+                        <span
+                          key={opt.key}
+                          className="text-[11px] px-2 py-0.5 rounded-full bg-green-50 text-green-700 border border-green-200"
+                        >
+                          {opt.label}
                         </span>
-                      )}
-                    </li>
-                  ))}
-                </ul>
+                      ))}
+                    </div>
+
+                    <ul className="text-sm list-disc pl-5 mt-2">
+                      {plan.features?.map((f, i) => (
+                        <li
+                          key={f._id || i}
+                          className={f.available ? "" : "line-through"}
+                        >
+                          {f.name}
+                          {f.note && (
+                            <span className="text-muted-foreground">
+                              ({f.note})
+                            </span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
                 <p className="mt-2 text-xs">
                   Status: {plan.isActive ? "Active" : "Inactive"}
                 </p>
@@ -382,6 +525,24 @@ const Plans = () => {
           </DialogHeader>
 
           <div className="space-y-4 py-4">
+            {/* Plan Type */}
+            <div className="flex flex-col md:flex-row md:items-center gap-2">
+              <Label htmlFor="planType" className="md:w-40">
+                Plan Type
+              </Label>
+              <select
+                id="planType"
+                name="planType"
+                value={form.planType}
+                onChange={handleChange}
+                className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+              >
+                <option value="regular">Regular Plan</option>
+                <option value="topup">Top-up (extra invoices)</option>
+                <option value="ai">AI Credit Plan</option>
+              </select>
+            </div>
+
             {/* Name */}
             <div className="flex flex-col md:flex-row md:items-center gap-2">
               <Label htmlFor="name" className="md:w-40">
@@ -408,228 +569,387 @@ const Plans = () => {
               />
             </div>
 
-            {/* Price */}
-            <div className="flex flex-col md:flex-row md:items-center gap-2">
-              <Label htmlFor="price" className="md:w-40">
-                Price *
-              </Label>
-              <Input
-                id="price"
-                type="number"
-                name="price"
-                value={form.price}
-                onChange={handleChange}
-              />
-            </div>
+            {/* ============ AI CREDIT PLAN ============ */}
+            {isAi && (
+              <div className="border-t pt-4 space-y-3">
+                <Label className="block">Charge per use (₹)</Label>
+                <p className="text-xs text-muted-foreground">
+                  This rate card is used for every store's AI wallet, including
+                  credit that comes with regular plans. Keep only one AI Credit
+                  Plan active.
+                </p>
 
-            {/* Currency */}
-            <div className="flex flex-col md:flex-row md:items-center gap-2">
-              <Label htmlFor="currency" className="md:w-40">
-                Currency
-              </Label>
-              <Input
-                id="currency"
-                name="currency"
-                value={form.currency}
-                onChange={handleChange}
-              />
-            </div>
+                <div className="flex flex-col md:flex-row md:items-center gap-2">
+                  <Label htmlFor="audioUnit" className="md:w-40">
+                    Audio billed
+                  </Label>
+                  <select
+                    id="audioUnit"
+                    name="audioUnit"
+                    value={form.audioUnit}
+                    onChange={handleChange}
+                    className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                  >
+                    <option value="request">Per audio (fixed)</option>
+                    <option value="second">Per second</option>
+                    <option value="minute">Per minute</option>
+                  </select>
+                </div>
 
-            {/* Duration */}
-            <div className="flex flex-col md:flex-row md:items-center gap-2">
-              <Label htmlFor="durationDays" className="md:w-40">
-                Duration (days)
-              </Label>
-              <Input
-                id="durationDays"
-                type="number"
-                name="durationDays"
-                value={form.durationDays}
-                onChange={handleChange}
-              />
-            </div>
+                <div className="flex flex-col md:flex-row md:items-center gap-2">
+                  <Label htmlFor="audioRate" className="md:w-40">
+                    Audio rate (₹) *
+                  </Label>
+                  <Input
+                    id="audioRate"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    name="audioRate"
+                    value={form.audioRate}
+                    onChange={handleChange}
+                    placeholder="0.78"
+                  />
+                </div>
 
-            {/* Invoices Section */}
-            <div className="border-t pt-4 space-y-3">
-              <div className="flex flex-col md:flex-row md:items-center gap-2">
-                <Label htmlFor="invoices" className="md:w-40">
-                  Invoices/month *
-                </Label>
-                <Input
-                  id="invoices"
-                  type="number"
-                  name="invoices"
-                  value={form.invoices}
-                  onChange={handleChange}
-                  disabled={form.unlimitedInvoices}
-                  placeholder="Enter number"
-                />
-              </div>
+                <div className="flex flex-col md:flex-row md:items-center gap-2">
+                  <Label htmlFor="imageRate" className="md:w-40">
+                    Image rate (₹) *
+                  </Label>
+                  <Input
+                    id="imageRate"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    name="imageRate"
+                    value={form.imageRate}
+                    onChange={handleChange}
+                    placeholder="0.96"
+                  />
+                </div>
 
-              <div className="flex items-center justify-between bg-gray-50 p-3 rounded-md">
-                <Label htmlFor="unlimitedInvoices" className="cursor-pointer">
-                  Unlimited Invoices
-                </Label>
-                <IconSwitch
-                  checked={form.unlimitedInvoices}
-                  onCheckedChange={(val) =>
-                    setForm({
-                      ...form,
-                      unlimitedInvoices: val,
-                      invoices: val ? "0" : "",
-                    })
-                  }
-                />
-              </div>
-            </div>
+                <div className="border-t pt-4 space-y-3">
+                  <Label className="block">Amount options shown to the user</Label>
 
-            {/* AI Billing */}
-            <div className="border-t pt-4 space-y-3">
-              <Label className="block">AI Voice / Image Billing</Label>
-
-              <div className="flex flex-col md:flex-row md:items-center gap-2">
-                <Label htmlFor="planType" className="md:w-40">
-                  Plan Type
-                </Label>
-                <select
-                  id="planType"
-                  name="planType"
-                  value={form.planType}
-                  onChange={handleChange}
-                  className="h-9 w-full rounded-md border bg-background px-3 text-sm"
-                >
-                  <option value="regular">Regular Plan</option>
-                  <option value="topup">Top-up / Recharge</option>
-                </select>
-              </div>
-
-              <div className="flex flex-col md:flex-row md:items-center gap-2">
-                <Label htmlFor="aiCredit" className="md:w-40">
-                  AI Credit (₹)
-                </Label>
-                <Input
-                  id="aiCredit"
-                  type="number"
-                  min="0"
-                  name="aiCredit"
-                  value={form.aiCredit}
-                  onChange={handleChange}
-                  placeholder="100"
-                />
-              </div>
-
-              {isFreePlan && (
-                <>
                   <div className="flex flex-col md:flex-row md:items-center gap-2">
-                    <Label htmlFor="aiFreeLimit" className="md:w-40">
-                      Free AI requests
+                    <Label htmlFor="aiPresets" className="md:w-40">
+                      Static amounts
                     </Label>
                     <Input
-                      id="aiFreeLimit"
-                      type="number"
-                      min="0"
-                      name="aiFreeLimit"
-                      value={form.aiFreeLimit}
+                      id="aiPresets"
+                      name="aiPresets"
+                      value={form.aiPresets}
                       onChange={handleChange}
-                      placeholder="20"
+                      placeholder="100, 200, 300, 500"
                     />
                   </div>
+
                   <div className="flex flex-col md:flex-row md:items-center gap-2">
-                    <Label htmlFor="aiFreeDays" className="md:w-40">
-                      Free AI days
+                    <Label htmlFor="aiMin" className="md:w-40">
+                      Custom Min (₹)
                     </Label>
                     <Input
-                      id="aiFreeDays"
+                      id="aiMin"
                       type="number"
                       min="0"
-                      name="aiFreeDays"
-                      value={form.aiFreeDays}
+                      name="aiMin"
+                      value={form.aiMin}
                       onChange={handleChange}
-                      placeholder="7"
+                      placeholder="50"
+                    />
+                  </div>
+
+                  <div className="flex flex-col md:flex-row md:items-center gap-2">
+                    <Label htmlFor="aiMax" className="md:w-40">
+                      Custom Max (₹)
+                    </Label>
+                    <Input
+                      id="aiMax"
+                      type="number"
+                      min="0"
+                      name="aiMax"
+                      value={form.aiMax}
+                      onChange={handleChange}
+                      placeholder="5000"
                     />
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    Duto-i dite hobe. 0 thakle free AI bondho.
+                    Leave Custom Min/Max empty to allow only the static amounts.
+                    The full amount goes to the wallet; GST is charged on top.
                   </p>
-                </>
-              )}
-            </div>
+                </div>
 
-            {/* Plan Access (feature gating) */}
-            <div className="border-t pt-4">
-              <Label className="mb-3 block">Plan Access</Label>
-              <div className="space-y-2">
-                {FEATURE_OPTIONS.map((opt) => (
-                  <div
-                    key={opt.key}
-                    className="flex items-center justify-between bg-gray-50 p-3 rounded-md"
-                  >
-                    <span className="text-sm">{opt.label}</span>
+                {presetList.length > 0 &&
+                  Number(form.audioRate) > 0 &&
+                  Number(form.imageRate) > 0 && (
+                    <div className="bg-gray-50 rounded-md p-3 space-y-1">
+                      <p className="text-xs font-medium">
+                        What the user gets (audio and images use the same
+                        wallet)
+                      </p>
+                      {presetList.map((amt) => {
+                        const p = calcPreview(amt, form);
+                        return (
+                          <p
+                            key={amt}
+                            className="text-xs text-muted-foreground"
+                          >
+                            ₹{amt} → {p.audio} or {p.images} images
+                          </p>
+                        );
+                      })}
+                    </div>
+                  )}
+              </div>
+            )}
+
+            {/* ============ REGULAR / TOP-UP ============ */}
+            {!isAi && (
+              <>
+                <div className="flex flex-col md:flex-row md:items-center gap-2">
+                  <Label htmlFor="price" className="md:w-40">
+                    Price *
+                  </Label>
+                  <Input
+                    id="price"
+                    type="number"
+                    name="price"
+                    value={form.price}
+                    onChange={handleChange}
+                  />
+                </div>
+
+                <div className="flex flex-col md:flex-row md:items-center gap-2">
+                  <Label htmlFor="currency" className="md:w-40">
+                    Currency
+                  </Label>
+                  <Input
+                    id="currency"
+                    name="currency"
+                    value={form.currency}
+                    onChange={handleChange}
+                  />
+                </div>
+
+                <div className="flex flex-col md:flex-row md:items-center gap-2">
+                  <Label htmlFor="durationDays" className="md:w-40">
+                    Duration (days)
+                  </Label>
+                  <Input
+                    id="durationDays"
+                    type="number"
+                    name="durationDays"
+                    value={form.durationDays}
+                    onChange={handleChange}
+                  />
+                </div>
+
+                {/* Invoices Section */}
+                <div className="border-t pt-4 space-y-3">
+                  <div className="flex flex-col md:flex-row md:items-center gap-2">
+                    <Label htmlFor="invoices" className="md:w-40">
+                      Invoices/month *
+                    </Label>
+                    <Input
+                      id="invoices"
+                      type="number"
+                      name="invoices"
+                      value={form.invoices}
+                      onChange={handleChange}
+                      disabled={form.unlimitedInvoices}
+                      placeholder="Enter number"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between bg-gray-50 p-3 rounded-md">
+                    <Label
+                      htmlFor="unlimitedInvoices"
+                      className="cursor-pointer"
+                    >
+                      Unlimited Invoices
+                    </Label>
                     <IconSwitch
-                      checked={!!form.enabledFeatures[opt.key]}
+                      checked={form.unlimitedInvoices}
                       onCheckedChange={(val) =>
                         setForm({
                           ...form,
-                          enabledFeatures: {
-                            ...form.enabledFeatures,
-                            [opt.key]: val,
-                          },
+                          unlimitedInvoices: val,
+                          invoices: val ? "0" : "",
                         })
                       }
                     />
                   </div>
-                ))}
-              </div>
-            </div>
+                </div>
 
-            {/* Features Section */}
-            <div className="border-t pt-4">
-              <Label className="mb-3 block">Features</Label>
-              <div className="space-y-2">
-                {form.features.map((f, index) => (
-                  <div
-                    key={index}
-                    className="flex flex-col gap-2 p-3 border rounded-md bg-gray-50"
-                  >
-                    <div className="flex flex-col md:flex-row gap-2">
-                      <Input
-                        placeholder="Feature name"
-                        value={f.name}
-                        onChange={(e) =>
-                          handleFeatureChange(index, "name", e.target.value)
-                        }
-                        className="flex-1"
-                      />
-                      <Input
-                        placeholder="Note (optional)"
-                        value={f.note}
-                        onChange={(e) =>
-                          handleFeatureChange(index, "note", e.target.value)
-                        }
-                        className="flex-1"
-                      />
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs">Available</span>
-                      <IconSwitch
-                        checked={f.available}
-                        onCheckedChange={(val) =>
-                          handleFeatureChange(index, "available", val)
-                        }
-                      />
-                    </div>
+                {/* AI credit that comes with this plan */}
+                <div className="border-t pt-4 space-y-3">
+                  <Label className="block">AI Voice / Image</Label>
+
+                  <div className="flex flex-col md:flex-row md:items-center gap-2">
+                    <Label htmlFor="aiCredit" className="md:w-40">
+                      Included AI Credit (₹)
+                    </Label>
+                    <Input
+                      id="aiCredit"
+                      type="number"
+                      min="0"
+                      name="aiCredit"
+                      value={form.aiCredit}
+                      onChange={handleChange}
+                      placeholder="0"
+                    />
                   </div>
-                ))}
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                className="mt-3"
-                onClick={addFeature}
-              >
-                + Add Feature
-              </Button>
-            </div>
+
+                  {includedCredit > 0 &&
+                    (activeAiPlan ? (
+                      <div className="bg-gray-50 rounded-md p-3 space-y-1">
+                        <p className="text-xs font-medium">
+                          Added to the wallet when this plan is bought. At the
+                          current AI rates (₹{activeAiPlan.ai?.audioRate}{" "}
+                          {AUDIO_UNIT_LABEL[activeAiPlan.ai?.audioUnit] || ""},
+                          ₹{activeAiPlan.ai?.imageRate} per image):
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          ₹{includedCredit} →{" "}
+                          {calcPreview(includedCredit, activeAiPlan.ai).audio}{" "}
+                          or {calcPreview(includedCredit, activeAiPlan.ai).images}{" "}
+                          images
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-red-600">
+                        No active AI Credit Plan found. Create one first,
+                        otherwise this credit cannot be used (the rates come
+                        from the AI Credit Plan).
+                      </p>
+                    ))}
+
+                  {includedCredit === 0 && (
+                    <p className="text-xs text-muted-foreground">
+                      Leave 0 if this plan should not include any AI credit.
+                      Users can still buy AI credit separately.
+                    </p>
+                  )}
+
+                  {isFreePlan && (
+                    <>
+                      <div className="flex flex-col md:flex-row md:items-center gap-2">
+                        <Label htmlFor="aiFreeLimit" className="md:w-40">
+                          Free AI requests
+                        </Label>
+                        <Input
+                          id="aiFreeLimit"
+                          type="number"
+                          min="0"
+                          name="aiFreeLimit"
+                          value={form.aiFreeLimit}
+                          onChange={handleChange}
+                          placeholder="20"
+                        />
+                      </div>
+                      <div className="flex flex-col md:flex-row md:items-center gap-2">
+                        <Label htmlFor="aiFreeDays" className="md:w-40">
+                          Free AI days
+                        </Label>
+                        <Input
+                          id="aiFreeDays"
+                          type="number"
+                          min="0"
+                          name="aiFreeDays"
+                          value={form.aiFreeDays}
+                          onChange={handleChange}
+                          placeholder="7"
+                        />
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        Each audio or image counts as 1 free request. Fill in
+                        both fields; set 0 to turn off free AI.
+                      </p>
+                    </>
+                  )}
+                </div>
+
+                {/* Plan Access (feature gating) */}
+                <div className="border-t pt-4">
+                  <Label className="mb-3 block">Plan Access</Label>
+                  <p className="text-xs text-muted-foreground mb-3">
+                    Keep everything off for the free plan. It can only create
+                    invoices.
+                  </p>
+                  <div className="space-y-2">
+                    {FEATURE_OPTIONS.map((opt) => (
+                      <div
+                        key={opt.key}
+                        className="flex items-center justify-between bg-gray-50 p-3 rounded-md"
+                      >
+                        <span className="text-sm">{opt.label}</span>
+                        <IconSwitch
+                          checked={!!form.enabledFeatures[opt.key]}
+                          onCheckedChange={(val) =>
+                            setForm({
+                              ...form,
+                              enabledFeatures: {
+                                ...form.enabledFeatures,
+                                [opt.key]: val,
+                              },
+                            })
+                          }
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Features Section */}
+                <div className="border-t pt-4">
+                  <Label className="mb-3 block">Features</Label>
+                  <div className="space-y-2">
+                    {form.features.map((f, index) => (
+                      <div
+                        key={index}
+                        className="flex flex-col gap-2 p-3 border rounded-md bg-gray-50"
+                      >
+                        <div className="flex flex-col md:flex-row gap-2">
+                          <Input
+                            placeholder="Feature name"
+                            value={f.name}
+                            onChange={(e) =>
+                              handleFeatureChange(index, "name", e.target.value)
+                            }
+                            className="flex-1"
+                          />
+                          <Input
+                            placeholder="Note (optional)"
+                            value={f.note}
+                            onChange={(e) =>
+                              handleFeatureChange(index, "note", e.target.value)
+                            }
+                            className="flex-1"
+                          />
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs">Available</span>
+                          <IconSwitch
+                            checked={f.available}
+                            onCheckedChange={(val) =>
+                              handleFeatureChange(index, "available", val)
+                            }
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="mt-3"
+                    onClick={addFeature}
+                  >
+                    + Add Feature
+                  </Button>
+                </div>
+              </>
+            )}
 
             {/* Active Toggle */}
             <div className="border-t pt-4 flex items-center justify-between">
