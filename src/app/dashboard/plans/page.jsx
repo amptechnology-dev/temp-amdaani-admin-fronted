@@ -52,6 +52,8 @@ const FEATURE_OPTIONS = [
   { key: "orders", label: "Orders" },
   { key: "reports", label: "Reports" },
   { key: "purchaseManagement", label: "Purchase Management (Vendors)" },
+  { key: "batchTracking", label: "Barcode, Batch & Expiry" },
+  { key: "batchNumberTracking", label: "Batch Number, Mfg & Expiry" },
 ];
 
 const defaultEnabledFeatures = {
@@ -60,6 +62,8 @@ const defaultEnabledFeatures = {
   orders: false,
   reports: false,
   purchaseManagement: false,
+  batchTracking: false,
+  batchNumberTracking: false,
 };
 
 const AUDIO_UNIT_LABEL = {
@@ -283,8 +287,14 @@ const Plans = () => {
         toast.error("Please fill in all required fields (Name, Price)");
         return;
       }
-      if (!form.unlimitedInvoices && form.invoices === "") {
-        toast.error("Please fill in Invoices/month or enable Unlimited Invoices");
+      if (
+        form.planType === "regular" &&
+        !form.unlimitedInvoices &&
+        form.invoices === ""
+      ) {
+        toast.error(
+          "Please fill in Invoices/month or enable Unlimited Invoices",
+        );
         return;
       }
 
@@ -295,7 +305,7 @@ const Plans = () => {
         currency: form.currency,
         durationDays: parseInt(form.durationDays),
         usageLimits: {
-          invoices: form.unlimitedInvoices ? 0 : parseInt(form.invoices),
+          invoices: form.unlimitedInvoices ? 0 : parseInt(form.invoices) || 0,
           unlimited: form.unlimitedInvoices,
         },
         enabledFeatures: form.enabledFeatures,
@@ -455,7 +465,7 @@ const Plans = () => {
 
                     {plan.planType === "topup" && (
                       <span className="inline-block mt-2 text-[11px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
-                        Top-up (extra invoices)
+                        Top-up (invoices, AI credit, features)
                       </span>
                     )}
 
@@ -538,7 +548,9 @@ const Plans = () => {
                 className="h-9 w-full rounded-md border bg-background px-3 text-sm"
               >
                 <option value="regular">Regular Plan</option>
-                <option value="topup">Top-up (extra invoices)</option>
+                <option value="topup">
+                  Top-up (invoices, AI credit, features)
+                </option>
                 <option value="ai">AI Credit Plan</option>
               </select>
             </div>
@@ -629,7 +641,9 @@ const Plans = () => {
                 </div>
 
                 <div className="border-t pt-4 space-y-3">
-                  <Label className="block">Amount options shown to the user</Label>
+                  <Label className="block">
+                    Amount options shown to the user
+                  </Label>
 
                   <div className="flex flex-col md:flex-row md:items-center gap-2">
                     <Label htmlFor="aiPresets" className="md:w-40">
@@ -748,7 +762,7 @@ const Plans = () => {
                 <div className="border-t pt-4 space-y-3">
                   <div className="flex flex-col md:flex-row md:items-center gap-2">
                     <Label htmlFor="invoices" className="md:w-40">
-                      Invoices/month *
+                      Invoices/month {form.planType === "regular" && "*"}
                     </Label>
                     <Input
                       id="invoices"
@@ -812,7 +826,8 @@ const Plans = () => {
                         <p className="text-xs text-muted-foreground">
                           ₹{includedCredit} →{" "}
                           {calcPreview(includedCredit, activeAiPlan.ai).audio}{" "}
-                          or {calcPreview(includedCredit, activeAiPlan.ai).images}{" "}
+                          or{" "}
+                          {calcPreview(includedCredit, activeAiPlan.ai).images}{" "}
                           images
                         </p>
                       </div>

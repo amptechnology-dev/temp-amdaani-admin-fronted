@@ -15,7 +15,7 @@ import {
   InputOTPGroup,
   InputOTPSlot,
 } from "@/components/ui/input-otp";
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { apiCall } from "../../utils/api";
 import URL from "../../utils/url";
@@ -30,6 +30,13 @@ export function LoginForm({ className, ...props }) {
   const [error, setError] = useState("");
 
   const router = useRouter();
+
+  const otpRef = useRef(null);
+
+  // OTP screen ashle ba loading sesh hole cursor OTP box-e jabe
+  useEffect(() => {
+    if (showOtp && !loading) otpRef.current?.focus();
+  }, [showOtp, loading]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -173,6 +180,8 @@ export function LoginForm({ className, ...props }) {
                   <div className="flex justify-center">
                     <InputOTP
                       id="otp"
+                      ref={otpRef}
+                      autoFocus
                       maxLength={6}
                       value={otp}
                       onChange={(value) => setOtp(value)}
