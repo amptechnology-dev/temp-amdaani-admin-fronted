@@ -66,6 +66,17 @@ const defaultEnabledFeatures = {
   batchNumberTracking: false,
 };
 
+// Only the features that really changed (original vs current form)
+const getChangedFeatures = (original = {}, current = {}) => {
+  const changes = {};
+  FEATURE_OPTIONS.forEach(({ key }) => {
+    if (Boolean(original[key]) !== Boolean(current[key])) {
+      changes[key] = Boolean(current[key]);
+    }
+  });
+  return changes;
+};
+
 const AUDIO_UNIT_LABEL = {
   request: "per audio",
   second: "per second",
@@ -136,10 +147,21 @@ const Plans = () => {
   const [editMode, setEditMode] = useState(false);
   const [editingPlan, setEditingPlan] = useState(null);
   const [form, setForm] = useState(getEmptyForm);
+  const [applyToExisting, setApplyToExisting] = useState(false);
 
   const router = useRouter();
 
   const isAi = form.planType === "ai";
+
+  // Access changes made while editing an existing regular plan
+  const changedFeatures =
+    editMode && editingPlan && form.planType === "regular"
+      ? getChangedFeatures(
+          { ...defaultEnabledFeatures, ...(editingPlan.enabledFeatures || {}) },
+          form.enabledFeatures,
+        )
+      : {};
+  const hasFeatureChange = Object.keys(changedFeatures).length > 0;
 
   // The rate card used by every wallet (the active AI Credit Plan)
   const activeAiPlan = plans.find(
@@ -185,9 +207,18 @@ const Plans = () => {
     });
   };
 
+  // Barcode and batch number can not be ON together
+  const handleAccessToggle = (key, val) => {
+    const next = { ...form.enabledFeatures, [key]: val };
+    if (val && key === "batchTracking") next.batchNumberTracking = false;
+    if (val && key === "batchNumberTracking") next.batchTracking = false;
+    setForm({ ...form, enabledFeatures: next });
+  };
+
   const handleCardClick = (plan) => {
     setEditMode(true);
     setEditingPlan(plan);
+    setApplyToExisting(false);
 
     setForm({
       name: plan.name || "",
@@ -229,6 +260,35 @@ const Plans = () => {
     setForm(getEmptyForm());
     setEditMode(false);
     setEditingPlan(null);
+    setApplyToExisting(false);
+  };
+
+  // Push the changed access features to running + upcoming subscriptions of this plan
+  const applyFeaturesToSubscribers = async (planId, changes) => {
+    try {
+      const applyRes = await apiCall({
+        endpoint: `${URL.adminPlans}/${planId}/apply-features`,
+        method: "PATCH",
+        body: { enabledFeatures: changes },
+        token: true,
+      });
+
+      if (applyRes?.success) {
+        const { matched = 0, updated = 0, failed = [] } = applyRes.data || {};
+        toast.success(
+          `Access applied to ${updated} of ${matched} subscriptions.` +
+            (failed.length ? ` ${failed.length} failed.` : ""),
+        );
+      } else {
+        toast.error(
+          applyRes?.message ||
+            "Plan saved, but could not update existing subscribers.",
+        );
+      }
+    } catch (err) {
+      console.error("Error applying plan features:", err);
+      toast.error("Plan saved, but could not update existing subscribers.");
+    }
   };
 
   const handleSubmit = async () => {
@@ -326,6 +386,12 @@ const Plans = () => {
       };
     }
 
+    // Capture before the form is reset
+    const shouldApplyToExisting =
+      editMode && applyToExisting && hasFeatureChange;
+    const featureChangesToApply = { ...changedFeatures };
+    const planIdToApply = editingPlan?._id;
+
     setLoading(true);
 
     try {
@@ -352,6 +418,14 @@ const Plans = () => {
           );
         } else {
           setPlans([...plans, res.data]);
+        }
+
+        // Plan is saved. Now update the existing subscribers if asked.
+        if (shouldApplyToExisting) {
+          await applyFeaturesToSubscribers(
+            planIdToApply,
+            featureChangesToApply,
+          );
         }
 
         resetForm();
@@ -901,18 +975,51 @@ const Plans = () => {
                         <IconSwitch
                           checked={!!form.enabledFeatures[opt.key]}
                           onCheckedChange={(val) =>
-                            setForm({
-                              ...form,
-                              enabledFeatures: {
-                                ...form.enabledFeatures,
-                                [opt.key]: val,
-                              },
-                            })
+                            handleAccessToggle(opt.key, val)
                           }
                         />
                       </div>
                     ))}
                   </div>
+
+                  {/* Apply to existing subscribers */}
+                  {hasFeatureChange && (
+                    <div className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4">
+                      <div className="flex items-start gap-3">
+                        <input
+                          id="applyToExisting"
+                          type="checkbox"
+                          className="mt-1 h-4 w-4"
+                          checked={applyToExisting}
+                          onChange={(e) => setApplyToExisting(e.target.checked)}
+                        />
+                        <div className="space-y-1">
+                          <Label
+                            htmlFor="applyToExisting"
+                            className="cursor-pointer font-medium"
+                          >
+                            Apply these access changes to existing subscribers
+                          </Label>
+                          <p className="text-xs text-muted-foreground">
+                            Stores that are using this plan right now (running
+                            and upcoming) will also get these changes. If you
+                            do not tick this, only new subscriptions get them.
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            Changed:{" "}
+                            {Object.entries(changedFeatures)
+                              .map(([key, value]) => {
+                                const label =
+                                  FEATURE_OPTIONS.find((o) => o.key === key)
+                                    ?.label || key;
+                                return `${label} → ${value ? "ON" : "OFF"}`;
+                              })
+                              .join(", ")}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Features Section */}

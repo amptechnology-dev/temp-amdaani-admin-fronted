@@ -28,5 +28,6 @@ const URL = {
   aiUsage: `${baseUrl}/store/ai-usage`,
   adminStoreSubscriptions: `${baseUrl}/subscription/admin/store-subscriptions`,
   adminSubscriptions: `${baseUrl}/subscription/admin`,
+  adminPlans: `${baseUrl}/subscription/admin/plans`,
 };
 export default URL;
