@@ -75,6 +75,10 @@ const data = {
           url: "/dashboard/plans",
         },
         {
+          title: "Store Plans",
+          url: "/dashboard/store-subscriptions",
+        },
+        {
           title: "AI Usage",
           url: "/dashboard/ai-usage",
         },

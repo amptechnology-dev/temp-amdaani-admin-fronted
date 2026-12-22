@@ -26,5 +26,7 @@ const URL = {
   notificationSettings: `${baseUrl}/notification-settings`,
   referralSettings: `${baseUrl}/referral-settings`,
   aiUsage: `${baseUrl}/store/ai-usage`,
+  adminStoreSubscriptions: `${baseUrl}/subscription/admin/store-subscriptions`,
+  adminSubscriptions: `${baseUrl}/subscription/admin`,
 };
 export default URL;
