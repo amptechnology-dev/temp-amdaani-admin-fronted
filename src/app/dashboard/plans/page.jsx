@@ -67,6 +67,14 @@ const defaultEnabledFeatures = {
 };
 
 // Only the features that really changed (original vs current form)
+
+const hasBatchMode = (features) =>
+  Boolean(features?.batchTracking || features?.batchNumberTracking);
+
+// Batch or barcode ON => stock management must be ON
+const withStockRule = (features) =>
+  hasBatchMode(features) ? { ...features, stockManagement: true } : features;
+
 const getChangedFeatures = (original = {}, current = {}) => {
   const changes = {};
   FEATURE_OPTIONS.forEach(({ key }) => {
@@ -207,12 +215,12 @@ const Plans = () => {
     });
   };
 
-  // Barcode and batch number can not be ON together
+  // Barcode and batch number can not be ON together; either one forces stock ON
   const handleAccessToggle = (key, val) => {
     const next = { ...form.enabledFeatures, [key]: val };
     if (val && key === "batchTracking") next.batchNumberTracking = false;
     if (val && key === "batchNumberTracking") next.batchTracking = false;
-    setForm({ ...form, enabledFeatures: next });
+    setForm({ ...form, enabledFeatures: withStockRule(next) });
   };
 
   const handleCardClick = (plan) => {
@@ -228,10 +236,10 @@ const Plans = () => {
       durationDays: plan.durationDays || 30,
       invoices: plan.usageLimits?.invoices ?? "",
       unlimitedInvoices: !!plan.usageLimits?.unlimited,
-      enabledFeatures: {
+      enabledFeatures: withStockRule({
         ...defaultEnabledFeatures,
         ...(plan.enabledFeatures || {}),
-      },
+      }),
       features:
         plan.features?.length > 0
           ? plan.features.map((f) => ({
@@ -974,6 +982,10 @@ const Plans = () => {
                         <span className="text-sm">{opt.label}</span>
                         <IconSwitch
                           checked={!!form.enabledFeatures[opt.key]}
+                          disabled={
+                            opt.key === "stockManagement" &&
+                            hasBatchMode(form.enabledFeatures)
+                          }
                           onCheckedChange={(val) =>
                             handleAccessToggle(opt.key, val)
                           }
@@ -1002,8 +1014,8 @@ const Plans = () => {
                           </Label>
                           <p className="text-xs text-muted-foreground">
                             Stores that are using this plan right now (running
-                            and upcoming) will also get these changes. If you
-                            do not tick this, only new subscriptions get them.
+                            and upcoming) will also get these changes. If you do
+                            not tick this, only new subscriptions get them.
                           </p>
                           <p className="text-xs text-muted-foreground">
                             Changed:{" "}
